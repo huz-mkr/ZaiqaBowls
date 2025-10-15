@@ -1,16 +1,32 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { isUnauthorizedError } from "@/lib/authUtils";
 import Navbar from "@/components/Navbar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Coins, ShoppingBag, Gift, LogOut, Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Input } from "@/components/ui/input";
+import { Coins, ShoppingBag, Gift, LogOut, Loader2, RotateCcw, ChevronDown, ChevronUp, MapPin, Plus, Trash2, Star, Truck, Package, Clock, CheckCircle, XCircle } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { insertDeliveryAddressSchema } from "@shared/schema";
+import type { DeliveryAddress } from "@shared/schema";
+import { z } from "zod";
+
+const addressFormSchema = insertDeliveryAddressSchema.omit({ userId: true });
 
 export default function Profile() {
   const { toast } = useToast();
   const { isAuthenticated, isLoading, user } = useAuth();
+  const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [addressDialogOpen, setAddressDialogOpen] = useState(false);
+  const [editingAddress, setEditingAddress] = useState<DeliveryAddress | null>(null);
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
@@ -29,6 +45,185 @@ export default function Profile() {
   const { data: orders = [] } = useQuery({
     queryKey: ["/api/orders"],
     enabled: isAuthenticated,
+  });
+
+  const { data: addresses = [] } = useQuery<DeliveryAddress[]>({
+    queryKey: ["/api/addresses"],
+    enabled: isAuthenticated,
+  });
+
+  const addressForm = useForm<z.infer<typeof addressFormSchema>>({
+    resolver: zodResolver(addressFormSchema),
+    defaultValues: {
+      label: "",
+      street: "",
+      city: "",
+      state: "",
+      zipCode: "",
+      country: "USA",
+      isDefault: false,
+    },
+  });
+
+  useEffect(() => {
+    if (editingAddress) {
+      addressForm.reset({
+        label: editingAddress.label,
+        street: editingAddress.street,
+        city: editingAddress.city,
+        state: editingAddress.state,
+        zipCode: editingAddress.zipCode,
+        country: editingAddress.country,
+        isDefault: editingAddress.isDefault,
+      });
+    } else {
+      addressForm.reset({
+        label: "",
+        street: "",
+        city: "",
+        state: "",
+        zipCode: "",
+        country: "USA",
+        isDefault: false,
+      });
+    }
+  }, [editingAddress, addressForm]);
+
+  const saveAddressMutation = useMutation({
+    mutationFn: async (data: z.infer<typeof addressFormSchema>) => {
+      if (editingAddress) {
+        return apiRequest("PATCH", `/api/addresses/${editingAddress.id}`, data);
+      } else {
+        return apiRequest("POST", "/api/addresses", data);
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/addresses"] });
+      setAddressDialogOpen(false);
+      setEditingAddress(null);
+      addressForm.reset();
+      toast({
+        title: "Success",
+        description: `Address ${editingAddress ? 'updated' : 'added'} successfully`,
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteAddressMutation = useMutation({
+    mutationFn: async (addressId: string) => {
+      return apiRequest("DELETE", `/api/addresses/${addressId}`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/addresses"] });
+      toast({
+        title: "Success",
+        description: "Address deleted successfully",
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const setDefaultAddressMutation = useMutation({
+    mutationFn: async (addressId: string) => {
+      return apiRequest("POST", `/api/addresses/${addressId}/set-default`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/addresses"] });
+      toast({
+        title: "Success",
+        description: "Default address updated",
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const reorderMutation = useMutation({
+    mutationFn: async (orderItems: any[]) => {
+      // Add each item from the order to cart
+      for (const item of orderItems) {
+        await apiRequest("POST", "/api/cart", { 
+          dishId: item.dishId, 
+          quantity: item.quantity 
+        });
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/cart"] });
+      toast({
+        title: "Items added to cart",
+        description: "Order items have been added to your cart",
+      });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
   });
 
   if (isLoading) {
@@ -129,6 +324,190 @@ export default function Profile() {
                 </Card>
               </div>
 
+              {/* Delivery Addresses */}
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2">
+                  <CardTitle>Delivery Addresses</CardTitle>
+                  <Dialog open={addressDialogOpen} onOpenChange={setAddressDialogOpen}>
+                    <DialogTrigger asChild>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-2"
+                        onClick={() => {
+                          setEditingAddress(null);
+                          addressForm.reset();
+                        }}
+                        data-testid="button-add-address"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Address
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent>
+                      <DialogHeader>
+                        <DialogTitle>{editingAddress ? 'Edit' : 'Add'} Delivery Address</DialogTitle>
+                      </DialogHeader>
+                      <Form {...addressForm}>
+                        <form onSubmit={addressForm.handleSubmit((data) => saveAddressMutation.mutate(data))} className="space-y-4">
+                          <FormField
+                            control={addressForm.control}
+                            name="label"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Label</FormLabel>
+                                <FormControl>
+                                  <Input placeholder="Home, Work, etc." {...field} data-testid="input-address-label" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <FormField
+                            control={addressForm.control}
+                            name="street"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Street Address</FormLabel>
+                                <FormControl>
+                                  <Input placeholder="123 Main St" {...field} data-testid="input-address-street" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                          <div className="grid grid-cols-2 gap-4">
+                            <FormField
+                              control={addressForm.control}
+                              name="city"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>City</FormLabel>
+                                  <FormControl>
+                                    <Input placeholder="City" {...field} data-testid="input-address-city" />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                            <FormField
+                              control={addressForm.control}
+                              name="state"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>State</FormLabel>
+                                  <FormControl>
+                                    <Input placeholder="State" {...field} data-testid="input-address-state" />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-4">
+                            <FormField
+                              control={addressForm.control}
+                              name="zipCode"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>ZIP Code</FormLabel>
+                                  <FormControl>
+                                    <Input placeholder="12345" {...field} data-testid="input-address-zip" />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                            <FormField
+                              control={addressForm.control}
+                              name="country"
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>Country</FormLabel>
+                                  <FormControl>
+                                    <Input placeholder="USA" {...field} data-testid="input-address-country" />
+                                  </FormControl>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
+                          </div>
+                          <Button type="submit" className="w-full" disabled={saveAddressMutation.isPending} data-testid="button-save-address">
+                            {saveAddressMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : (editingAddress ? 'Update' : 'Add')} Address
+                          </Button>
+                        </form>
+                      </Form>
+                    </DialogContent>
+                  </Dialog>
+                </CardHeader>
+                <CardContent>
+                  {addresses.length === 0 ? (
+                    <div className="text-center py-8 text-muted-foreground" data-testid="display-no-addresses">
+                      No addresses saved yet
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {addresses.map((address) => (
+                        <div 
+                          key={address.id} 
+                          className="p-4 border border-white/10 rounded-lg flex justify-between items-start gap-4"
+                          data-testid={`address-${address.id}`}
+                        >
+                          <div className="flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                              <MapPin className="w-4 h-4 text-muted-foreground" />
+                              <p className="font-semibold">{address.label}</p>
+                              {address.isDefault && (
+                                <Badge variant="default" className="gap-1">
+                                  <Star className="w-3 h-3 fill-current" />
+                                  Default
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                              {address.street}, {address.city}, {address.state} {address.zipCode}
+                            </p>
+                          </div>
+                          <div className="flex gap-2">
+                            {!address.isDefault && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setDefaultAddressMutation.mutate(address.id)}
+                                disabled={setDefaultAddressMutation.isPending}
+                                data-testid={`button-set-default-${address.id}`}
+                              >
+                                Set Default
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setEditingAddress(address);
+                                setAddressDialogOpen(true);
+                              }}
+                              data-testid={`button-edit-${address.id}`}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => deleteAddressMutation.mutate(address.id)}
+                              disabled={deleteAddressMutation.isPending}
+                              data-testid={`button-delete-${address.id}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
               {/* Order History */}
               <Card>
                 <CardHeader>
@@ -141,22 +520,108 @@ export default function Profile() {
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {orders.slice(0, 5).map((order: any) => (
+                      {orders.map((order: any) => (
                         <div 
                           key={order.id} 
-                          className="flex justify-between items-center p-4 border border-white/10 rounded-lg"
+                          className="border border-white/10 rounded-lg overflow-hidden"
                           data-testid={`order-${order.id}`}
                         >
-                          <div>
-                            <p className="font-semibold">Order #{order.id.slice(0, 8)}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {new Date(order.createdAt).toLocaleDateString()}
-                            </p>
+                          <div 
+                            className="flex justify-between items-center p-4 cursor-pointer hover-elevate"
+                            onClick={() => setExpandedOrder(expandedOrder === order.id ? null : order.id)}
+                          >
+                            <div className="flex-1">
+                              <div className="flex items-center gap-2 mb-1">
+                                <p className="font-semibold">Order #{order.id.slice(0, 8)}</p>
+                                <Badge 
+                                  variant={order.paymentStatus === 'completed' ? 'default' : 'secondary'}
+                                  className="capitalize"
+                                >
+                                  {order.paymentStatus}
+                                </Badge>
+                              </div>
+                              <p className="text-sm text-muted-foreground">
+                                {new Date(order.createdAt).toLocaleDateString()} • {Array.isArray(order.items) ? order.items.length : 0} items
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-4">
+                              <div className="text-right">
+                                <p className="font-mono font-bold text-lg">${order.totalAmount}</p>
+                                {order.tokensUsed > 0 && (
+                                  <p className="text-xs text-gold flex items-center gap-1">
+                                    <Coins className="w-3 h-3" />
+                                    {order.tokensUsed} tokens used
+                                  </p>
+                                )}
+                              </div>
+                              {expandedOrder === order.id ? (
+                                <ChevronUp className="w-5 h-5 text-muted-foreground" />
+                              ) : (
+                                <ChevronDown className="w-5 h-5 text-muted-foreground" />
+                              )}
+                            </div>
                           </div>
-                          <div className="text-right">
-                            <p className="font-mono font-bold">${order.totalAmount}</p>
-                            <p className="text-sm text-muted-foreground capitalize">{order.paymentStatus}</p>
-                          </div>
+
+                          {expandedOrder === order.id && (
+                            <div className="border-t border-white/10 p-4 space-y-3 bg-card/50">
+                              <div className="mb-3">
+                                <p className="text-sm font-semibold mb-2">Order Status</p>
+                                <div className="flex items-center gap-2">
+                                  {order.orderStatus === 'pending' && (
+                                    <>
+                                      <Clock className="w-4 h-4 text-muted-foreground" />
+                                      <span className="text-sm">Order Placed</span>
+                                    </>
+                                  )}
+                                  {order.orderStatus === 'preparing' && (
+                                    <>
+                                      <Package className="w-4 h-4 text-gold" />
+                                      <span className="text-sm text-gold">Preparing</span>
+                                    </>
+                                  )}
+                                  {order.orderStatus === 'out_for_delivery' && (
+                                    <>
+                                      <Truck className="w-4 h-4 text-primary" />
+                                      <span className="text-sm text-primary">Out for Delivery</span>
+                                    </>
+                                  )}
+                                  {order.orderStatus === 'delivered' && (
+                                    <>
+                                      <CheckCircle className="w-4 h-4 text-green-500" />
+                                      <span className="text-sm text-green-500">Delivered</span>
+                                    </>
+                                  )}
+                                  {order.orderStatus === 'cancelled' && (
+                                    <>
+                                      <XCircle className="w-4 h-4 text-destructive" />
+                                      <span className="text-sm text-destructive">Cancelled</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              {Array.isArray(order.items) && order.items.map((item: any, index: number) => (
+                                <div key={index} className="flex justify-between items-center text-sm">
+                                  <div>
+                                    <p className="font-medium">{item.dishName}</p>
+                                    <p className="text-muted-foreground">Quantity: {item.quantity}</p>
+                                  </div>
+                                  <p className="font-mono">${(parseFloat(item.price) * item.quantity).toFixed(2)}</p>
+                                </div>
+                              ))}
+                              <div className="pt-3 border-t border-white/10">
+                                <Button
+                                  variant="outline"
+                                  className="w-full gap-2"
+                                  onClick={() => reorderMutation.mutate(order.items)}
+                                  disabled={reorderMutation.isPending}
+                                  data-testid={`button-reorder-${order.id}`}
+                                >
+                                  <RotateCcw className="w-4 h-4" />
+                                  Reorder
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

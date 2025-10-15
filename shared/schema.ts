@@ -34,6 +34,7 @@ export const users = pgTable("users", {
   profileImageUrl: varchar("profile_image_url"),
   tokens: integer("tokens").notNull().default(0),
   lastSpinDate: timestamp("last_spin_date"),
+  isAdmin: boolean("is_admin").default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -88,7 +89,9 @@ export const orders = pgTable("orders", {
   tokensUsed: integer("tokens_used").default(0),
   discountAmount: decimal("discount_amount", { precision: 10, scale: 2 }).default("0"),
   paymentStatus: varchar("payment_status").notNull().default("pending"), // pending, completed, failed
+  orderStatus: varchar("order_status").notNull().default("pending"), // pending, preparing, out_for_delivery, delivered, cancelled
   createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
 export const insertOrderSchema = createInsertSchema(orders).omit({
@@ -149,5 +152,99 @@ export const dailySpinsRelations = relations(dailySpins, ({ one }) => ({
   user: one(users, {
     fields: [dailySpins.userId],
     references: [users.id],
+  }),
+}));
+
+// Favorites table
+export const favorites = pgTable("favorites", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  dishId: varchar("dish_id").notNull().references(() => dishes.id, { onDelete: 'cascade' }),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("favorites_user_id_idx").on(table.userId),
+]);
+
+export const insertFavoriteSchema = createInsertSchema(favorites).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertFavorite = z.infer<typeof insertFavoriteSchema>;
+export type Favorite = typeof favorites.$inferSelect;
+
+export const favoritesRelations = relations(favorites, ({ one }) => ({
+  user: one(users, {
+    fields: [favorites.userId],
+    references: [users.id],
+  }),
+  dish: one(dishes, {
+    fields: [favorites.dishId],
+    references: [dishes.id],
+  }),
+}));
+
+// Delivery addresses table
+export const deliveryAddresses = pgTable("delivery_addresses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  label: varchar("label").notNull(),
+  street: varchar("street").notNull(),
+  city: varchar("city").notNull(),
+  state: varchar("state").notNull(),
+  zipCode: varchar("zip_code").notNull(),
+  country: varchar("country").notNull().default('USA'),
+  isDefault: boolean("is_default").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("delivery_addresses_user_id_idx").on(table.userId),
+]);
+
+export const insertDeliveryAddressSchema = createInsertSchema(deliveryAddresses).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type InsertDeliveryAddress = z.infer<typeof insertDeliveryAddressSchema>;
+export type DeliveryAddress = typeof deliveryAddresses.$inferSelect;
+
+export const deliveryAddressesRelations = relations(deliveryAddresses, ({ one }) => ({
+  user: one(users, {
+    fields: [deliveryAddresses.userId],
+    references: [users.id],
+  }),
+}));
+
+// Reviews table
+export const reviews = pgTable("reviews", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: 'cascade' }),
+  dishId: varchar("dish_id").notNull().references(() => dishes.id, { onDelete: 'cascade' }),
+  rating: integer("rating").notNull(),
+  comment: text("comment"),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("reviews_dish_id_idx").on(table.dishId),
+  index("reviews_user_id_idx").on(table.userId),
+]);
+
+export const insertReviewSchema = createInsertSchema(reviews).omit({
+  id: true,
+  createdAt: true,
+}).extend({
+  rating: z.number().min(1).max(5),
+});
+
+export type InsertReview = z.infer<typeof insertReviewSchema>;
+export type Review = typeof reviews.$inferSelect;
+
+export const reviewsRelations = relations(reviews, ({ one }) => ({
+  user: one(users, {
+    fields: [reviews.userId],
+    references: [users.id],
+  }),
+  dish: one(dishes, {
+    fields: [reviews.dishId],
+    references: [dishes.id],
   }),
 }));

@@ -2,13 +2,14 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { isUnauthorizedError } from "@/lib/authUtils";
 import DishCard from "@/components/DishCard";
 import SpinWheel from "@/components/SpinWheel";
 import Navbar from "@/components/Navbar";
 import CartSidebar from "@/components/CartSidebar";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Gift, Loader2 } from "lucide-react";
+import { Gift, Loader2, Heart } from "lucide-react";
 import type { Dish } from "@shared/schema";
 
 export default function Home() {
@@ -19,6 +20,42 @@ export default function Home() {
 
   const { data: dishes = [], isLoading } = useQuery<Dish[]>({
     queryKey: ["/api/dishes"],
+  });
+
+  const { data: favoriteDishIds = [] } = useQuery<string[]>({
+    queryKey: ["/api/favorites"],
+  });
+
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: async (dishId: string) => {
+      const isFavorite = favoriteDishIds.includes(dishId);
+      if (isFavorite) {
+        return apiRequest("DELETE", `/api/favorites/${dishId}`, {});
+      } else {
+        return apiRequest("POST", "/api/favorites", { dishId });
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/favorites"] });
+    },
+    onError: (error: Error) => {
+      if (isUnauthorizedError(error)) {
+        toast({
+          title: "Unauthorized",
+          description: "You are logged out. Logging in again...",
+          variant: "destructive",
+        });
+        setTimeout(() => {
+          window.location.href = "/api/login";
+        }, 500);
+        return;
+      }
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
   });
 
   const addToCartMutation = useMutation({
@@ -53,6 +90,8 @@ export default function Home() {
     ? dishes 
     : dishes.filter(dish => dish.category === selectedCategory);
 
+  const favoriteDishes = dishes.filter(dish => favoriteDishIds.includes(dish.id));
+
   return (
     <>
       <Navbar onCartOpen={() => setCartOpen(true)} />
@@ -86,6 +125,35 @@ export default function Home() {
             </Button>
           </div>
         </section>
+
+        {/* Favorites Section */}
+        {favoriteDishes.length > 0 && (
+          <section className="py-16 px-6 bg-card/30">
+            <div className="max-w-7xl mx-auto space-y-8">
+              <div className="flex items-center justify-between">
+                <div className="space-y-2">
+                  <h2 className="text-3xl font-bold flex items-center gap-2">
+                    <Heart className="w-8 h-8 text-primary fill-primary" />
+                    Your Favorites
+                  </h2>
+                  <p className="text-muted-foreground">Quick access to your favorite dishes</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {favoriteDishes.slice(0, 3).map((dish) => (
+                  <DishCard
+                    key={dish.id}
+                    dish={dish}
+                    onAddToCart={(dish) => addToCartMutation.mutate(dish)}
+                    isFavorite={true}
+                    onToggleFavorite={(dishId) => toggleFavoriteMutation.mutate(dishId)}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Menu Section */}
         <section className="py-16 lg:py-24 px-6">
@@ -128,6 +196,8 @@ export default function Home() {
                     key={dish.id}
                     dish={dish}
                     onAddToCart={(dish) => addToCartMutation.mutate(dish)}
+                    isFavorite={favoriteDishIds.includes(dish.id)}
+                    onToggleFavorite={(dishId) => toggleFavoriteMutation.mutate(dishId)}
                   />
                 ))}
               </div>

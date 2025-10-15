@@ -12,8 +12,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Loader2, CheckCircle } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Loader2, CheckCircle, MapPin } from "lucide-react";
 import { isUnauthorizedError } from "@/lib/authUtils";
+import type { DeliveryAddress } from "@shared/schema";
 
 const stripePromise = import.meta.env.VITE_STRIPE_PUBLIC_KEY 
   ? loadStripe(import.meta.env.VITE_STRIPE_PUBLIC_KEY)
@@ -91,6 +93,7 @@ export default function Checkout() {
   const [clientSecret, setClientSecret] = useState("");
   const [tokensToUse, setTokensToUse] = useState(0);
   const [useTokens, setUseTokens] = useState(false);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("");
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -109,6 +112,22 @@ export default function Checkout() {
   const { data: cartItems = [] } = useQuery({
     queryKey: ["/api/cart"],
   });
+
+  const { data: addresses = [] } = useQuery<DeliveryAddress[]>({
+    queryKey: ["/api/addresses"],
+    enabled: isAuthenticated,
+  });
+
+  useEffect(() => {
+    if (addresses.length > 0) {
+      const defaultAddress = addresses.find(a => a.isDefault);
+      if (defaultAddress) {
+        setSelectedAddressId(defaultAddress.id);
+      } else {
+        setSelectedAddressId(addresses[0].id);
+      }
+    }
+  }, [addresses]);
 
   const subtotal = Array.isArray(cartItems) ? cartItems.reduce((sum: number, item: any) => {
     return sum + (parseFloat(item.dish.price) * item.quantity);
@@ -185,6 +204,47 @@ export default function Checkout() {
           <h1 className="text-4xl font-bold mb-8">Checkout</h1>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Delivery Address */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <MapPin className="w-5 h-5" />
+                  Delivery Address
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {addresses.length === 0 ? (
+                  <div className="text-center py-8 space-y-4">
+                    <p className="text-muted-foreground">No addresses saved</p>
+                    <Button asChild variant="outline">
+                      <a href="/profile">Add Address in Profile</a>
+                    </Button>
+                  </div>
+                ) : (
+                  <RadioGroup value={selectedAddressId} onValueChange={setSelectedAddressId}>
+                    <div className="space-y-3">
+                      {addresses.map((address) => (
+                        <div 
+                          key={address.id}
+                          className="flex items-start space-x-3 p-3 border border-white/10 rounded-lg hover-elevate cursor-pointer"
+                          onClick={() => setSelectedAddressId(address.id)}
+                          data-testid={`address-option-${address.id}`}
+                        >
+                          <RadioGroupItem value={address.id} id={address.id} />
+                          <Label htmlFor={address.id} className="flex-1 cursor-pointer">
+                            <div className="font-semibold">{address.label}</div>
+                            <div className="text-sm text-muted-foreground">
+                              {address.street}, {address.city}, {address.state} {address.zipCode}
+                            </div>
+                          </Label>
+                        </div>
+                      ))}
+                    </div>
+                  </RadioGroup>
+                )}
+              </CardContent>
+            </Card>
+
             {/* Order Summary */}
             <Card>
               <CardHeader>
@@ -269,7 +329,11 @@ export default function Checkout() {
                 <CardTitle>Payment Details</CardTitle>
               </CardHeader>
               <CardContent>
-                {!stripePromise ? (
+                {addresses.length === 0 ? (
+                  <div className="text-center py-8 space-y-4">
+                    <p className="text-muted-foreground">Please add a delivery address before checkout</p>
+                  </div>
+                ) : !stripePromise ? (
                   <div className="text-center py-8 space-y-4">
                     <p className="text-destructive">Stripe is not configured</p>
                     <p className="text-sm text-muted-foreground">

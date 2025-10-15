@@ -8,6 +8,7 @@ import Landing from "@/pages/Landing";
 import Home from "@/pages/Home";
 import Checkout from "@/pages/Checkout";
 import Profile from "@/pages/Profile";
+import Admin from "@/pages/Admin";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -23,6 +24,7 @@ function Router() {
           <Route path="/menu" component={Home} />
           <Route path="/checkout" component={Checkout} />
           <Route path="/profile" component={Profile} />
+          <Route path="/admin" component={Admin} />
         </>
       )}
       <Route component={NotFound} />

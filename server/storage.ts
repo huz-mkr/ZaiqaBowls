@@ -4,6 +4,9 @@ import {
   cartItems,
   orders,
   dailySpins,
+  favorites,
+  deliveryAddresses,
+  reviews,
   type User,
   type UpsertUser,
   type Dish,
@@ -14,6 +17,12 @@ import {
   type InsertOrder,
   type DailySpin,
   type InsertDailySpin,
+  type Favorite,
+  type InsertFavorite,
+  type DeliveryAddress,
+  type InsertDeliveryAddress,
+  type Review,
+  type InsertReview,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, desc, gte } from "drizzle-orm";
@@ -28,6 +37,8 @@ export interface IStorage {
   getAllDishes(): Promise<Dish[]>;
   getDishById(id: string): Promise<Dish | undefined>;
   createDish(dish: InsertDish): Promise<Dish>;
+  updateDish(id: string, dish: Partial<InsertDish>): Promise<Dish>;
+  deleteDish(id: string): Promise<void>;
 
   // Cart operations
   getCartByUserId(userId: string): Promise<(CartItem & { dish: Dish })[]>;
@@ -39,11 +50,31 @@ export interface IStorage {
   // Order operations
   createOrder(order: InsertOrder): Promise<Order>;
   getOrdersByUserId(userId: string): Promise<Order[]>;
+  updateOrderStatus(orderId: string, status: string): Promise<Order>;
+  getAllOrders(): Promise<Order[]>;
 
   // Daily spin operations
   canUserSpin(userId: string): Promise<boolean>;
   createSpin(spin: InsertDailySpin): Promise<DailySpin>;
   getLastSpin(userId: string): Promise<DailySpin | undefined>;
+
+  // Favorite operations
+  getUserFavorites(userId: string): Promise<string[]>;
+  addFavorite(favorite: InsertFavorite): Promise<Favorite>;
+  removeFavorite(userId: string, dishId: string): Promise<void>;
+  isFavorite(userId: string, dishId: string): Promise<boolean>;
+
+  // Delivery address operations
+  getUserAddresses(userId: string): Promise<DeliveryAddress[]>;
+  createAddress(address: InsertDeliveryAddress): Promise<DeliveryAddress>;
+  updateAddress(id: string, address: Partial<InsertDeliveryAddress>): Promise<DeliveryAddress>;
+  deleteAddress(id: string): Promise<void>;
+  setDefaultAddress(userId: string, addressId: string): Promise<void>;
+
+  // Review operations
+  getDishReviews(dishId: string): Promise<Review[]>;
+  createReview(review: InsertReview): Promise<Review>;
+  getDishAverageRating(dishId: string): Promise<number>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -88,6 +119,19 @@ export class DatabaseStorage implements IStorage {
   async createDish(dishData: InsertDish): Promise<Dish> {
     const [dish] = await db.insert(dishes).values(dishData).returning();
     return dish;
+  }
+
+  async updateDish(id: string, dishData: Partial<InsertDish>): Promise<Dish> {
+    const [updated] = await db
+      .update(dishes)
+      .set(dishData)
+      .where(eq(dishes.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteDish(id: string): Promise<void> {
+    await db.delete(dishes).where(eq(dishes.id, id));
   }
 
   // Cart operations
@@ -158,6 +202,22 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(orders.createdAt));
   }
 
+  async updateOrderStatus(orderId: string, status: string): Promise<Order> {
+    const [updated] = await db
+      .update(orders)
+      .set({ orderStatus: status, updatedAt: new Date() })
+      .where(eq(orders.id, orderId))
+      .returning();
+    return updated;
+  }
+
+  async getAllOrders(): Promise<Order[]> {
+    return db
+      .select()
+      .from(orders)
+      .orderBy(desc(orders.createdAt));
+  }
+
   // Daily spin operations
   async canUserSpin(userId: string): Promise<boolean> {
     const today = new Date();
@@ -185,6 +245,95 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(dailySpins.spinDate))
       .limit(1);
     return spin;
+  }
+
+  // Favorite operations
+  async getUserFavorites(userId: string): Promise<string[]> {
+    const userFavorites = await db
+      .select({ dishId: favorites.dishId })
+      .from(favorites)
+      .where(eq(favorites.userId, userId));
+    return userFavorites.map(f => f.dishId);
+  }
+
+  async addFavorite(favorite: InsertFavorite): Promise<Favorite> {
+    const [fav] = await db.insert(favorites).values(favorite).returning();
+    return fav;
+  }
+
+  async removeFavorite(userId: string, dishId: string): Promise<void> {
+    await db
+      .delete(favorites)
+      .where(and(eq(favorites.userId, userId), eq(favorites.dishId, dishId)));
+  }
+
+  async isFavorite(userId: string, dishId: string): Promise<boolean> {
+    const [fav] = await db
+      .select()
+      .from(favorites)
+      .where(and(eq(favorites.userId, userId), eq(favorites.dishId, dishId)))
+      .limit(1);
+    return !!fav;
+  }
+
+  // Delivery address operations
+  async getUserAddresses(userId: string): Promise<DeliveryAddress[]> {
+    return await db
+      .select()
+      .from(deliveryAddresses)
+      .where(eq(deliveryAddresses.userId, userId))
+      .orderBy(desc(deliveryAddresses.isDefault));
+  }
+
+  async createAddress(address: InsertDeliveryAddress): Promise<DeliveryAddress> {
+    const [newAddress] = await db.insert(deliveryAddresses).values(address).returning();
+    return newAddress;
+  }
+
+  async updateAddress(id: string, address: Partial<InsertDeliveryAddress>): Promise<DeliveryAddress> {
+    const [updated] = await db
+      .update(deliveryAddresses)
+      .set(address)
+      .where(eq(deliveryAddresses.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteAddress(id: string): Promise<void> {
+    await db.delete(deliveryAddresses).where(eq(deliveryAddresses.id, id));
+  }
+
+  async setDefaultAddress(userId: string, addressId: string): Promise<void> {
+    await db
+      .update(deliveryAddresses)
+      .set({ isDefault: false })
+      .where(eq(deliveryAddresses.userId, userId));
+    
+    await db
+      .update(deliveryAddresses)
+      .set({ isDefault: true })
+      .where(and(eq(deliveryAddresses.id, addressId), eq(deliveryAddresses.userId, userId)));
+  }
+
+  // Review operations
+  async getDishReviews(dishId: string): Promise<Review[]> {
+    return await db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.dishId, dishId))
+      .orderBy(desc(reviews.createdAt));
+  }
+
+  async createReview(review: InsertReview): Promise<Review> {
+    const [newReview] = await db.insert(reviews).values(review).returning();
+    return newReview;
+  }
+
+  async getDishAverageRating(dishId: string): Promise<number> {
+    const dishReviews = await this.getDishReviews(dishId);
+    if (dishReviews.length === 0) return 0;
+    const sum = dishReviews.reduce((acc, review) => acc + review.rating, 0);
+    return Math.round((sum / dishReviews.length) * 10) / 10; // round to 1 decimal
   }
 }
 
